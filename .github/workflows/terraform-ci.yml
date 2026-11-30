@@ -65,7 +65,7 @@ on:
         description: 'OpenTofu version used to format files'
         required: false
         type: string
-        default: '1.13.9' # renovate: datasource=github-releases depName=opentofu/opentofu
+        default: '1.13.11' # renovate: datasource=github-releases depName=opentofu/opentofu
       output_format:
         description: 'Output format for Checkov results (e.g., cli or cli,sarif)'
         required: false
