@@ -49,6 +49,17 @@
 # Entries are readable by a pull request only from its own branch and its base, which is why
 # the base branch should run this workflow.
 #
+# Test results. Go keeps a passing test's result in the build cache and reuses it when the test
+# binary and what the test read are unchanged. For a file or directory the test opened inside its
+# module, "unchanged" means the same size and modification time, and a checkout stamps every
+# file with the time of the checkout, so a test that reads a file from the repository (a schema
+# migration, a golden file) ran again on every run. The test job therefore gives each tracked
+# file and directory a modification time derived from the hash of its content, which is the
+# same on every checkout until the content changes. A test whose code and repository inputs
+# match a saved run then reports "(cached)" and doesn't run. Go doesn't track what a test reads
+# outside its module (a container image, a service), so set content-mtimes to false in a
+# repository whose tests must run on every commit.
+#
 # NOTE: Certain inputs are required, as detailed in the "inputs" section below.
 
 name: Golang CI Workflow Template
@@ -132,6 +143,11 @@ on:
         type: string
         default: ''
         description: 'Branch the change is diffed against to decide which modules to check. Empty, the default, means the pull request''s base branch, or the repository''s default branch for other events.'
+      content-mtimes:
+        required: false
+        type: boolean
+        default: true
+        description: 'Give each tracked file and directory a modification time derived from its content before the tests run, so Go can reuse the cached result of a test that reads files from the repository. Set it to false to keep the checkout''s times, which makes such a test run on every commit.'
 
 permissions: {}
 
@@ -290,6 +306,46 @@ jobs:
     steps:
       - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Give tracked files content-derived modification times
+        # See "Test results" in the header. The time is 2000-01-01 plus the first 28 bits of the
+        # object's hash in seconds (a blob's hash for a file, a tree's for a directory), so it is
+        # the same on every checkout of the same content, changes when the content does, and is
+        # never close enough to now for Go to refuse to cache on it. Without python3 the step
+        # warns and the tests run as before.
+        if: ${{ inputs.content-mtimes }}
+        run: |
+          if ! command -v python3 > /dev/null; then
+            echo "::warning::python3 not found: files keep the checkout's modification times, so tests that read repository files run uncached."
+            exit 0
+          fi
+          python3 - << 'EOF'
+          import os, subprocess
+
+          BASE = 946684800  # 2000-01-01T00:00:00Z
+
+          def stamp(path, oid):
+              t = BASE + int(oid[:7], 16)
+              try:
+                  os.utime(path, (t, t), follow_symlinks=False)
+              except OSError:
+                  pass  # not in the working tree, such as a path left out by a sparse checkout
+
+          root = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"]).decode().strip()
+          stamp(b".", root)
+          entries = subprocess.check_output(["git", "ls-tree", "-r", "-t", "-z", "HEAD"])
+          count = 0
+          for entry in entries.split(b"\0"):
+              if not entry:
+                  continue
+              meta, path = entry.split(b"\t", 1)
+              _, kind, oid = meta.split()
+              if kind == b"commit":
+                  continue  # a submodule: its files belong to another repository
+              stamp(path, oid.decode())
+              count += 1
+          print(f"Set the modification time of {count} tracked files and directories.")
+          EOF
 
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
