@@ -49,6 +49,10 @@
 # Entries are readable by a pull request only from its own branch and its base, which is why
 # the base branch should run this workflow.
 #
+# Private modules. Set go-private to the GOPRIVATE patterns of the modules go must fetch from a
+# private repository, and pass a token that can read them as the go-private-token secret. Each
+# job that runs go then sets GOPRIVATE and sends the token to github.com for those owners only.
+#
 # NOTE: Certain inputs are required, as detailed in the "inputs" section below.
 
 name: Golang CI Workflow Template
@@ -132,6 +136,16 @@ on:
         type: string
         default: ''
         description: 'Branch the change is diffed against to decide which modules to check. Empty, the default, means the pull request''s base branch, or the repository''s default branch for other events.'
+      go-private:
+        required: false
+        type: string
+        default: ''
+        description: 'Comma-separated GOPRIVATE patterns for modules in private GitHub repositories, such as github.com/my-org/*. go fetches a matching module from its repository with the go-private-token secret, not from the public proxy.'
+
+    secrets:
+      go-private-token:
+        required: false
+        description: 'A token that can read the repositories go-private matches. It is sent only to https://github.com/<owner>/ for the owners named in go-private.'
 
 permissions: {}
 
@@ -224,6 +238,30 @@ jobs:
           go-version-file: ${{ needs.detect-modules.outputs.first }}/go.mod
           cache: false
 
+      - name: Let go fetch private modules
+        # See "Private modules" in the header. The token goes to git as a header for the owner's
+        # URLs only, so a fetch from any other host or owner never carries it.
+        if: ${{ inputs.go-private != '' }}
+        env:
+          GO_PRIVATE: ${{ inputs.go-private }}
+          GO_PRIVATE_TOKEN: ${{ secrets.go-private-token }}
+        run: |
+          echo "GOPRIVATE=$GO_PRIVATE" >> "$GITHUB_ENV"
+          if [ -z "$GO_PRIVATE_TOKEN" ]; then
+            echo "::warning::go-private is set but the go-private-token secret is empty, so go has no credential for those modules."
+            exit 0
+          fi
+          auth="$(printf 'x-access-token:%s' "$GO_PRIVATE_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          echo "$GO_PRIVATE" | tr ',' '\n' | while read -r pattern; do
+            owner="$(echo "$pattern" | awk -F/ '$1 == "github.com" && $2 != "" && $2 != "*" { print $2 }')"
+            if [ -z "$owner" ]; then
+              echo "::warning::go-private pattern '$pattern' does not name a github.com owner, so the token is not used for it."
+              continue
+            fi
+            git config --global "http.https://github.com/$owner/.extraheader" "AUTHORIZATION: basic $auth"
+          done
+
       - name: Restore the Go caches
         id: go-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -296,6 +334,30 @@ jobs:
         with:
           go-version-file: ${{ needs.detect-modules.outputs.first }}/go.mod
           cache: false
+
+      - name: Let go fetch private modules
+        # See "Private modules" in the header. The token goes to git as a header for the owner's
+        # URLs only, so a fetch from any other host or owner never carries it.
+        if: ${{ inputs.go-private != '' }}
+        env:
+          GO_PRIVATE: ${{ inputs.go-private }}
+          GO_PRIVATE_TOKEN: ${{ secrets.go-private-token }}
+        run: |
+          echo "GOPRIVATE=$GO_PRIVATE" >> "$GITHUB_ENV"
+          if [ -z "$GO_PRIVATE_TOKEN" ]; then
+            echo "::warning::go-private is set but the go-private-token secret is empty, so go has no credential for those modules."
+            exit 0
+          fi
+          auth="$(printf 'x-access-token:%s' "$GO_PRIVATE_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          echo "$GO_PRIVATE" | tr ',' '\n' | while read -r pattern; do
+            owner="$(echo "$pattern" | awk -F/ '$1 == "github.com" && $2 != "" && $2 != "*" { print $2 }')"
+            if [ -z "$owner" ]; then
+              echo "::warning::go-private pattern '$pattern' does not name a github.com owner, so the token is not used for it."
+              continue
+            fi
+            git config --global "http.https://github.com/$owner/.extraheader" "AUTHORIZATION: basic $auth"
+          done
 
       - name: Name the cache lineage
         # A cache key may not contain a comma, and a build tag may ("skipAuth,insecurecookie"),
@@ -399,6 +461,30 @@ jobs:
         with:
           go-version-file: ${{ needs.detect-modules.outputs.first }}/go.mod
           cache: false
+
+      - name: Let go fetch private modules
+        # See "Private modules" in the header. The token goes to git as a header for the owner's
+        # URLs only, so a fetch from any other host or owner never carries it.
+        if: ${{ inputs.go-private != '' }}
+        env:
+          GO_PRIVATE: ${{ inputs.go-private }}
+          GO_PRIVATE_TOKEN: ${{ secrets.go-private-token }}
+        run: |
+          echo "GOPRIVATE=$GO_PRIVATE" >> "$GITHUB_ENV"
+          if [ -z "$GO_PRIVATE_TOKEN" ]; then
+            echo "::warning::go-private is set but the go-private-token secret is empty, so go has no credential for those modules."
+            exit 0
+          fi
+          auth="$(printf 'x-access-token:%s' "$GO_PRIVATE_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          echo "$GO_PRIVATE" | tr ',' '\n' | while read -r pattern; do
+            owner="$(echo "$pattern" | awk -F/ '$1 == "github.com" && $2 != "" && $2 != "*" { print $2 }')"
+            if [ -z "$owner" ]; then
+              echo "::warning::go-private pattern '$pattern' does not name a github.com owner, so the token is not used for it."
+              continue
+            fi
+            git config --global "http.https://github.com/$owner/.extraheader" "AUTHORIZATION: basic $auth"
+          done
 
       - name: Restore the Go caches
         id: go-cache
@@ -563,6 +649,30 @@ jobs:
         with:
           go-version-file: ${{ needs.detect-modules.outputs.first }}/go.mod
           cache: false
+
+      - name: Let go fetch private modules
+        # See "Private modules" in the header. The token goes to git as a header for the owner's
+        # URLs only, so a fetch from any other host or owner never carries it.
+        if: ${{ inputs.go-private != '' }}
+        env:
+          GO_PRIVATE: ${{ inputs.go-private }}
+          GO_PRIVATE_TOKEN: ${{ secrets.go-private-token }}
+        run: |
+          echo "GOPRIVATE=$GO_PRIVATE" >> "$GITHUB_ENV"
+          if [ -z "$GO_PRIVATE_TOKEN" ]; then
+            echo "::warning::go-private is set but the go-private-token secret is empty, so go has no credential for those modules."
+            exit 0
+          fi
+          auth="$(printf 'x-access-token:%s' "$GO_PRIVATE_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          echo "$GO_PRIVATE" | tr ',' '\n' | while read -r pattern; do
+            owner="$(echo "$pattern" | awk -F/ '$1 == "github.com" && $2 != "" && $2 != "*" { print $2 }')"
+            if [ -z "$owner" ]; then
+              echo "::warning::go-private pattern '$pattern' does not name a github.com owner, so the token is not used for it."
+              continue
+            fi
+            git config --global "http.https://github.com/$owner/.extraheader" "AUTHORIZATION: basic $auth"
+          done
 
       - name: Install golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0

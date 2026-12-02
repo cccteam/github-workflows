@@ -67,6 +67,11 @@ on:
         type: string
         default: 'ubuntu-latest'
 
+    secrets:
+      go-private-token:
+        required: false
+        description: 'A token for private Go modules. When set, the build gets it as the BuildKit secret go_private_token, which a Dockerfile reads with RUN --mount=type=secret,id=go_private_token. It is not stored in the image.'
+
 permissions: {}
 
 jobs:
@@ -96,10 +101,16 @@ jobs:
           echo "SBOM_ARTIFACT_NAME=sbom-${dockerfile_safe}" >> $GITHUB_ENV
 
       - name: Build docker image
+        env:
+          GO_PRIVATE_TOKEN: ${{ secrets.go-private-token }}
         run: |
           repo_name=$(echo "${{ github.repository }}" | awk '{print tolower($0)}')
           echo "REPO_NAME=$repo_name" >> $GITHUB_ENV
-          docker build $BUILD_ARGS -t $repo_name:latest -f ${{ inputs.dockerfile }} .
+          secret_arg=""
+          if [ -n "$GO_PRIVATE_TOKEN" ]; then
+            secret_arg="--secret id=go_private_token,env=GO_PRIVATE_TOKEN"
+          fi
+          docker build $BUILD_ARGS $secret_arg -t $repo_name:latest -f ${{ inputs.dockerfile }} .
 
       - name: Run Grype vulnerability scanner
         if: ${{ inputs.execute-grype-scan && !inputs.upload-sarif }}
