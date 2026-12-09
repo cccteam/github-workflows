@@ -82,7 +82,7 @@ on:
         type: boolean
         default: false
       skip_check:
-        description: 'Comma-separated list of checks to skip (e.g., CKV_TF_1,CKV_GCP_18)'
+        description: 'Comma-separated list of checks to skip (e.g., CKV_TF_1,CKV_GCP_18). Combined with the shared list in this workflow and the skip-check list in the repo''s .checkov.yaml'
         required: false
         type: string
         default: ''
@@ -381,6 +381,39 @@ jobs:
             echo "has_files=false" >> $GITHUB_OUTPUT
           fi
 
+      - name: Build the Checkov skip list
+        id: skip-list
+        if: steps.changed-files.outputs.has_files == 'true'
+        env:
+          # Checks skipped in every repo that uses this workflow. Add one only when
+          # the check is wrong for all of them, with the reason on its line. A
+          # skipped check isn't run, so it never reaches code scanning and nobody
+          # has to dismiss its alerts repo by repo.
+          SHARED_SKIP_CHECKS: |
+          INPUT_SKIP_CHECKS: ${{ inputs.skip_check }}
+        run: |
+          # Checkov ignores the skip-check list in .checkov.yaml when --skip-check
+          # is passed, so the repo's list has to be merged in here.
+          REPO_SKIPS=""
+          for f in .checkov.yaml .checkov.yml; do
+            if [ -f "$f" ]; then
+              case "$(yq -r '.["skip-check"] | tag' "$f")" in
+                '!!seq') REPO_SKIPS=$(yq -r '.["skip-check"][]' "$f") ;;
+                '!!str') REPO_SKIPS=$(yq -r '.["skip-check"]' "$f" | tr ',' '\n') ;;
+              esac
+              break
+            fi
+          done
+          SKIPS=$(
+            {
+              printf '%s\n' "$SHARED_SKIP_CHECKS"
+              printf '%s\n' "$INPUT_SKIP_CHECKS" | tr ',' '\n'
+              printf '%s\n' "$REPO_SKIPS"
+            } | sed 's/#.*//' | tr -d ' \t' | { grep -v '^$' || true; } | sort -u | paste -sd ',' -
+          )
+          echo "Skipping: ${SKIPS:-none}"
+          echo "checks=$SKIPS" >> "$GITHUB_OUTPUT"
+
       - name: Checkov GitHub Action
         if: steps.changed-files.outputs.has_files == 'true'
         uses: bridgecrewio/checkov-action@45edc9d8856b664db2ec251f5f8632361f0a67aa # v12.3139.0
@@ -389,7 +422,7 @@ jobs:
           output_format: ${{ inputs.upload_sarif == true && 'cli,sarif' || inputs.output_format }}
           output_file_path: ${{ inputs.upload_sarif == true && 'console,results.sarif' || inputs.output_file_path }}
           quiet: true
-          skip_check: ${{ inputs.skip_check }}
+          skip_check: ${{ steps.skip-list.outputs.checks }}
           soft_fail: ${{ inputs.upload_sarif == true }}
 
       - name: Upload SARIF file
