@@ -77,7 +77,7 @@ on:
         type: string
         default: 'console'
       upload_sarif:
-        description: 'Upload Checkov and TFLint results to GitHub code scanning. When true, both write SARIF whatever output_format and output_file_path say'
+        description: 'Upload Checkov and TFLint results to GitHub code scanning. When true, both write SARIF whatever output_format and output_file_path say, and neither fails the job on findings: code scanning alerts take their place'
         required: false
         type: boolean
         default: false
@@ -390,6 +390,7 @@ jobs:
           output_file_path: ${{ inputs.upload_sarif == true && 'console,results.sarif' || inputs.output_file_path }}
           quiet: true
           skip_check: ${{ inputs.skip_check }}
+          soft_fail: ${{ inputs.upload_sarif == true }}
 
       - name: Upload SARIF file
         if: inputs.upload_sarif == true && steps.changed-files.outputs.has_files == 'true' && hashFiles('results.sarif') != ''
