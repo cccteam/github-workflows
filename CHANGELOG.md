@@ -1,5 +1,12 @@
 # Changelog
 
+## [9.1.0](https://github.com/cccteam/github-workflows/compare/v9.0.0...v9.1.0) (2026-12-09)
+
+
+### Features
+
+* **terraform-ci:** let GHAS handle Checkov findings, and add a shared skip list ([#216](https://github.com/cccteam/github-workflows/issues/216)) ([688a9c5](https://github.com/cccteam/github-workflows/commit/688a9c576989bf79ba76e9f74b6219cc65948292))
+
 ## [9.0.0](https://github.com/cccteam/github-workflows/compare/v8.3.1...v9.0.0) (2026-11-24)
 
 
