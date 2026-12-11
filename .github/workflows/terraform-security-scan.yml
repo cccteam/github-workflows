@@ -1,7 +1,10 @@
 # This workflow performs continuous Checkov security scanning of the entire Terraform codebase.
 # It runs on a weekly schedule against the default branch and uploads results to GitHub Code Scanning.
 #
-# Checkov check skips should be configured in the calling repository's .checkov.yaml file or inline where applicable.
+# Checkov skips the same checks as the checkov-scan job in terraform-ci.yml: the
+# skip_check input, the skip-check list of the .checkov.yaml in
+# skip_check_config_repo and the repository's own .checkov.yaml. This workflow
+# skips nothing on its own: each client decides what its repos skip.
 
 name: Terraform Security Scan (Reusable)
 
@@ -15,6 +18,28 @@ on:
         required: false
         type: string
         default: '0 0 * * 1'
+      code_security:
+        description: 'Set to true in repositories with GitHub Code Security, where findings are fixed or dismissed in code scanning. Checkov results with an inline #checkov:skip suppression are then uploaded too. When false, they are dropped before the upload, because the skip in the code is the decision'
+        required: false
+        type: boolean
+        default: false
+      skip_check:
+        description: 'Comma-separated list of checks to skip (e.g., CKV_TF_1,CKV_GCP_18). Combined with skip_check_config_repo and the skip-check list in the repo''s .checkov.yaml'
+        required: false
+        type: string
+        default: ''
+      skip_check_config_repo:
+        description: 'Repository (owner/name) with a client-wide Checkov skip list: the skip-check list in its .checkov.yaml is skipped too. The workflow reads it with the GitHub App token, so pass app_client_id and app_pem, and the App must be installed on that repository'
+        required: false
+        type: string
+        default: ''
+    secrets:
+      app_client_id:
+        description: GitHub App Client ID, used only to read skip_check_config_repo
+        required: false
+      app_pem:
+        description: GitHub App private key, used only to read skip_check_config_repo
+        required: false
   workflow_dispatch:
 
 jobs:
@@ -68,24 +93,101 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Find the skip list repository
+        id: config-repo
+        if: inputs.skip_check_config_repo != ''
+        env:
+          CONFIG_REPO: ${{ inputs.skip_check_config_repo }}
+        run: |
+          if ! [[ "$CONFIG_REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::skip_check_config_repo must be owner/name, not '$CONFIG_REPO'"
+            exit 1
+          fi
+          echo "owner=${CONFIG_REPO%%/*}" >> "$GITHUB_OUTPUT"
+          echo "name=${CONFIG_REPO#*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Get a token for the skip list repository
+        id: config-token
+        if: steps.config-repo.outcome == 'success'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.app_client_id }}
+          private-key: ${{ secrets.app_pem }}
+          owner: ${{ steps.config-repo.outputs.owner }}
+          repositories: ${{ steps.config-repo.outputs.name }}
+          permission-contents: read
+
+      - name: Build the Checkov skip list
+        id: skip-list
+        env:
+          INPUT_SKIP_CHECKS: ${{ inputs.skip_check }}
+          CONFIG_REPO: ${{ inputs.skip_check_config_repo }}
+          GH_TOKEN: ${{ steps.config-token.outputs.token }}
+        run: |
+          # Prints the skip-check list of a Checkov config file, one check a line.
+          read_skips() {
+            case "$(yq -r '.["skip-check"] | tag' "$1")" in
+              '!!seq') yq -r '.["skip-check"][]' "$1" ;;
+              '!!str') yq -r '.["skip-check"]' "$1" | tr ',' '\n' ;;
+            esac
+          }
+
+          # The client-wide list from skip_check_config_repo.
+          CONFIG_SKIPS=""
+          if [ -n "$CONFIG_REPO" ]; then
+            gh api -H 'Accept: application/vnd.github.raw' "repos/$CONFIG_REPO/contents/.checkov.yaml" > "$RUNNER_TEMP/config-checkov.yaml"
+            CONFIG_SKIPS=$(read_skips "$RUNNER_TEMP/config-checkov.yaml")
+            echo "From $CONFIG_REPO: $(printf '%s\n' "$CONFIG_SKIPS" | paste -sd ',' -)"
+          fi
+
+          # Checkov ignores the skip-check list in .checkov.yaml when --skip-check
+          # is passed, so the repo's list has to be merged in here.
+          REPO_SKIPS=""
+          for f in .checkov.yaml .checkov.yml; do
+            if [ -f "$f" ]; then
+              REPO_SKIPS=$(read_skips "$f")
+              break
+            fi
+          done
+          SKIPS=$(
+            {
+              printf '%s\n' "$INPUT_SKIP_CHECKS" | tr ',' '\n'
+              printf '%s\n' "$CONFIG_SKIPS"
+              printf '%s\n' "$REPO_SKIPS"
+            } | sed 's/#.*//' | tr -d ' \t' | { grep -v '^$' || true; } | sort -u | paste -sd ',' -
+          )
+          echo "Skipping: ${SKIPS:-none}"
+          echo "checks=$SKIPS" >> "$GITHUB_OUTPUT"
+
       - name: Checkov GitHub Action
         uses: bridgecrewio/checkov-action@fbad74212186c2f7e34d7c9ca11520926da12d14 # v12.3150.0
         with:
           directory: .
+          skip_check: ${{ steps.skip-list.outputs.checks }}
           output_format: cli,sarif
           output_file_path: console,results.sarif
           quiet: true
           soft_fail: true
 
-      - name: Filter Checkov SARIF results with inline suppressions
+      # With code_security, code scanning is where exceptions are approved, so
+      # every result goes up, inline-suppressed ones included, the same as the
+      # checkov-scan job in terraform-ci.yml. Without it, the code is: a
+      # #checkov:skip comment is the decision, and those results are dropped.
+      - name: Prepare the Checkov SARIF file
         if: hashFiles('results.sarif') != ''
+        env:
+          CODE_SECURITY: ${{ inputs.code_security }}
         run: |
-          jq 'del(.runs[].results[] | select(.suppressions != null))' \
-            results.sarif > results-filtered.sarif
+          if [ "$CODE_SECURITY" = "true" ]; then
+            cp results.sarif results-upload.sarif
+          else
+            jq 'del(.runs[].results[] | select(.suppressions != null))' \
+              results.sarif > results-upload.sarif
+          fi
 
       - name: Upload SARIF file
-        if: hashFiles('results-filtered.sarif') != ''
+        if: hashFiles('results-upload.sarif') != ''
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          sarif_file: results-filtered.sarif
+          sarif_file: results-upload.sarif
           category: checkov
