@@ -77,15 +77,12 @@ jobs:
           quiet: true
           soft_fail: true
 
-      - name: Filter Checkov SARIF results with inline suppressions
-        if: hashFiles('results.sarif') != ''
-        run: |
-          jq 'del(.runs[].results[] | select(.suppressions != null))' \
-            results.sarif > results-filtered.sarif
-
+      # Upload every result, inline-suppressed ones included, the same as the
+      # checkov-scan job in terraform-ci.yml. In repos with code scanning, an
+      # exception is a reviewed dismissal, not a #checkov:skip comment.
       - name: Upload SARIF file
-        if: hashFiles('results-filtered.sarif') != ''
+        if: hashFiles('results.sarif') != ''
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          sarif_file: results-filtered.sarif
+          sarif_file: results.sarif
           category: checkov
