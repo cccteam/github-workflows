@@ -1,5 +1,12 @@
 # Changelog
 
+## [9.2.0](https://github.com/cccteam/github-workflows/compare/v9.1.0...v9.2.0) (2026-12-11)
+
+
+### Features
+
+* **terraform-ci:** let each client own its Checkov skip list ([#218](https://github.com/cccteam/github-workflows/issues/218)) ([d865921](https://github.com/cccteam/github-workflows/commit/d8659211b9fe33190d53e4a55ab5413952087a56))
+
 ## [9.1.0](https://github.com/cccteam/github-workflows/compare/v9.0.0...v9.1.0) (2026-12-09)
 
 
