@@ -5,9 +5,10 @@
 #    for modules (directories without a backend or cloud block), and pushes changes
 #  * tflint: Runs TFLint on changed Terraform files
 #  * checkov-scan: Runs Checkov security scanning on changed Terraform files.
-#    It skips the checks in SHARED_SKIP_CHECKS below, the skip_check input, the
-#    skip-check list of the .checkov.yaml in skip_check_config_repo (a
-#    client-wide list) and the repo's own .checkov.yaml
+#    It skips the checks in the skip_check input, the skip-check list of the
+#    .checkov.yaml in skip_check_config_repo (a client-wide list) and the
+#    repo's own .checkov.yaml. This workflow skips nothing on its own: each
+#    client decides what its repos skip
 #  * environment-consistency: Reports when a component's environment folders
 #    (1-dev, 2-tst, 4-prd, ...) hold different code, in the job summary and in
 #    a pull request comment it updates on each run. With
@@ -85,7 +86,7 @@ on:
         type: boolean
         default: false
       skip_check:
-        description: 'Comma-separated list of checks to skip (e.g., CKV_TF_1,CKV_GCP_18). Combined with the shared list in this workflow, skip_check_config_repo and the skip-check list in the repo''s .checkov.yaml'
+        description: 'Comma-separated list of checks to skip (e.g., CKV_TF_1,CKV_GCP_18). Combined with skip_check_config_repo and the skip-check list in the repo''s .checkov.yaml'
         required: false
         type: string
         default: ''
@@ -417,11 +418,6 @@ jobs:
         id: skip-list
         if: steps.changed-files.outputs.has_files == 'true'
         env:
-          # Checks skipped in every repo that uses this workflow. Add one only when
-          # the check is wrong for all of them, with the reason on its line. A
-          # skipped check isn't run, so it never reaches code scanning and nobody
-          # has to dismiss its alerts repo by repo.
-          SHARED_SKIP_CHECKS: |
           INPUT_SKIP_CHECKS: ${{ inputs.skip_check }}
           CONFIG_REPO: ${{ inputs.skip_check_config_repo }}
           GH_TOKEN: ${{ steps.config-token.outputs.token }}
@@ -453,7 +449,6 @@ jobs:
           done
           SKIPS=$(
             {
-              printf '%s\n' "$SHARED_SKIP_CHECKS"
               printf '%s\n' "$INPUT_SKIP_CHECKS" | tr ',' '\n'
               printf '%s\n' "$CONFIG_SKIPS"
               printf '%s\n' "$REPO_SKIPS"

@@ -2,8 +2,9 @@
 # It runs on a weekly schedule against the default branch and uploads results to GitHub Code Scanning.
 #
 # Checkov skips the same checks as the checkov-scan job in terraform-ci.yml: the
-# shared list below, the skip_check input, the skip-check list of the
-# .checkov.yaml in skip_check_config_repo and the repository's own .checkov.yaml.
+# skip_check input, the skip-check list of the .checkov.yaml in
+# skip_check_config_repo and the repository's own .checkov.yaml. This workflow
+# skips nothing on its own: each client decides what its repos skip.
 
 name: Terraform Security Scan (Reusable)
 
@@ -18,7 +19,7 @@ on:
         type: string
         default: '0 0 * * 1'
       skip_check:
-        description: 'Comma-separated list of checks to skip (e.g., CKV_TF_1,CKV_GCP_18). Combined with the shared list in this workflow, skip_check_config_repo and the skip-check list in the repo''s .checkov.yaml'
+        description: 'Comma-separated list of checks to skip (e.g., CKV_TF_1,CKV_GCP_18). Combined with skip_check_config_repo and the skip-check list in the repo''s .checkov.yaml'
         required: false
         type: string
         default: ''
@@ -114,9 +115,6 @@ jobs:
       - name: Build the Checkov skip list
         id: skip-list
         env:
-          # Keep this list the same as SHARED_SKIP_CHECKS in terraform-ci.yml, so the
-          # weekly scan doesn't reopen alerts for checks the pull request scan skips.
-          SHARED_SKIP_CHECKS: |
           INPUT_SKIP_CHECKS: ${{ inputs.skip_check }}
           CONFIG_REPO: ${{ inputs.skip_check_config_repo }}
           GH_TOKEN: ${{ steps.config-token.outputs.token }}
@@ -148,7 +146,6 @@ jobs:
           done
           SKIPS=$(
             {
-              printf '%s\n' "$SHARED_SKIP_CHECKS"
               printf '%s\n' "$INPUT_SKIP_CHECKS" | tr ',' '\n'
               printf '%s\n' "$CONFIG_SKIPS"
               printf '%s\n' "$REPO_SKIPS"
