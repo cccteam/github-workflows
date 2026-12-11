@@ -18,6 +18,11 @@ on:
         required: false
         type: string
         default: '0 0 * * 1'
+      code_security:
+        description: 'Set to true in repositories with GitHub Code Security, where findings are fixed or dismissed in code scanning. Checkov results with an inline #checkov:skip suppression are then uploaded too. When false, they are dropped before the upload, because the skip in the code is the decision'
+        required: false
+        type: boolean
+        default: false
       skip_check:
         description: 'Comma-separated list of checks to skip (e.g., CKV_TF_1,CKV_GCP_18). Combined with skip_check_config_repo and the skip-check list in the repo''s .checkov.yaml'
         required: false
@@ -164,12 +169,25 @@ jobs:
           quiet: true
           soft_fail: true
 
-      # Upload every result, inline-suppressed ones included, the same as the
-      # checkov-scan job in terraform-ci.yml. In repos with code scanning, an
-      # exception is a reviewed dismissal, not a #checkov:skip comment.
-      - name: Upload SARIF file
+      # With code_security, code scanning is where exceptions are approved, so
+      # every result goes up, inline-suppressed ones included, the same as the
+      # checkov-scan job in terraform-ci.yml. Without it, the code is: a
+      # #checkov:skip comment is the decision, and those results are dropped.
+      - name: Prepare the Checkov SARIF file
         if: hashFiles('results.sarif') != ''
+        env:
+          CODE_SECURITY: ${{ inputs.code_security }}
+        run: |
+          if [ "$CODE_SECURITY" = "true" ]; then
+            cp results.sarif results-upload.sarif
+          else
+            jq 'del(.runs[].results[] | select(.suppressions != null))' \
+              results.sarif > results-upload.sarif
+          fi
+
+      - name: Upload SARIF file
+        if: hashFiles('results-upload.sarif') != ''
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          sarif_file: results.sarif
+          sarif_file: results-upload.sarif
           category: checkov
