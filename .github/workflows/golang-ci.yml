@@ -50,10 +50,10 @@
 # the base branch should run this workflow.
 #
 # The build cache also holds test results, so a package whose code, test data and environment are
-# unchanged since the restored entry is not tested again. A test that reads a file (testdata, SQL
-# migrations) is reused only if the file's size and modification time match, so the test job dates
-# each tracked file from its blob hash before testing. Without that, every checkout would rerun
-# those tests.
+# unchanged since the restored entry is not tested again. A test that reads a file or lists a folder
+# (testdata, SQL migrations) is reused only if their sizes and modification times match, so the test
+# job dates each tracked file from its blob hash, and each folder from the names in it, before
+# testing. Without that, every checkout would rerun those tests.
 #
 # NOTE: Certain inputs are required, as detailed in the "inputs" section below.
 
@@ -297,19 +297,23 @@ jobs:
       - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Date each file by its contents
-        # go test reuses a cached result only if every file the test opened has the same size and
-        # modification time, and a checkout dates every file now. The date comes from the blob
-        # hash, so equal contents get equal dates. It stays in 2001 to 2009, because Go never
-        # caches a test that opened a file dated less than 2 s ago, which includes the future.
+      - name: Date each file and folder by its contents
+        # go test reuses a cached result only if every file or folder the test opened has the same
+        # size and modification time, and a checkout dates everything now. A file's date comes from
+        # its blob hash and a folder's from the names in it, so equal contents get equal dates.
+        # Dates stay in 2001 to 2009, because Go never caches a test that opened a file dated less
+        # than 2 s ago, which includes the future.
         run: |
           git ls-files -s -z | perl -0ne '
+            use Digest::MD5 qw(md5_hex);
+            sub date { my ($path, $hex) = @_; my $time = 1000000000 + hex(substr($hex, 0, 7)); utime($time, $time, $path) or die "$path: $!\n" }
             chomp;
             my ($meta, $path) = split /\t/, $_, 2;
             my ($mode, $blob) = split / /, $meta;
-            next unless $mode =~ /^100/;
-            my $time = 1000000000 + hex(substr($blob, 0, 7));
-            utime($time, $time, $path) or die "$path: $!\n";
+            date($path, $blob) if $mode =~ /^100/;
+            my @parts = split m{/}, $path;
+            for my $i (0 .. $#parts) { $names{$i ? join("/", @parts[0 .. $i - 1]) : "."}{$parts[$i]} = 1 }
+            END { date($_, md5_hex(join "\0", sort keys %{$names{$_}})) for keys %names }
           '
 
       - name: Set up Go
