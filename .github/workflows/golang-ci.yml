@@ -14,7 +14,9 @@
 # pull request's base (the repository's default branch for other events) unless the base-branch
 # input names another. A push to the base branch itself (the calling workflow runs on push to its
 # default branch) checks every module: it is the merge result, and the caches it saves are the
-# ones the next pull requests restore. Every job after
+# ones the next pull requests restore. On a pull request, changed files that match the
+# ignore-paths input do not count, so a pull request that changes only such files (frontend
+# code, docs) checks no module; a push or a merge queue run counts every file. Every job after
 # detect-modules runs once (once per build tag for tests-and-builds and linter) and loops over
 # the changed modules, so an unchanged module takes no runner, and the check names carry no
 # module, so a ruleset requires the same names however many modules the repository holds:
@@ -132,6 +134,11 @@ on:
         type: string
         default: ''
         description: 'Branch the change is diffed against to decide which modules to check. Empty, the default, means the pull request''s base branch, or the repository''s default branch for other events.'
+      ignore-paths:
+        required: false
+        type: string
+        default: ''
+        description: 'On a pull request only, changed files that never change a module''s result, one shell pattern per line, matched against the whole path from the repository root; * also matches /. A line starting with ! takes a file back, the last matching line wins, and blank lines and lines starting with # are skipped. A pull request whose changed files are all ignored checks no module.'
 
 permissions: {}
 
@@ -164,6 +171,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           EVENT: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
+          IGNORE_PATHS: ${{ inputs.ignore-paths }}
         run: |
           base="${BASE_INPUT:-${PR_BASE:-$DEFAULT_BRANCH}}"
           if [ -f "$CONFIG" ]; then
@@ -182,6 +190,20 @@ jobs:
             # A base that does not exist fails this step, and the step is a required check, rather than
             # reporting no changes and letting the pull request through unchecked.
             git diff --name-only "refs/remotes/origin/$base" HEAD > "$RUNNER_TEMP/changed-files"
+            if [ "$EVENT" = pull_request ] && [ -n "$IGNORE_PATHS" ]; then
+              while IFS= read -r file; do
+                ignored=false
+                while read -r pattern; do
+                  case "$pattern" in
+                    '' | '#'*) ;;
+                    '!'*) [[ $file == ${pattern#!} ]] && ignored=false ;;
+                    *) [[ $file == $pattern ]] && ignored=true ;;
+                  esac
+                done <<<"$IGNORE_PATHS"
+                if $ignored; then echo "ignored: $file" >&2; else printf '%s\n' "$file"; fi
+              done < "$RUNNER_TEMP/changed-files" > "$RUNNER_TEMP/kept-files"
+              mv "$RUNNER_TEMP/kept-files" "$RUNNER_TEMP/changed-files"
+            fi
             changed=$(jq -c --rawfile files "$RUNNER_TEMP/changed-files" '
               . as $modules
               | ($files | split("\n") | map(select(. != ""))) as $files
