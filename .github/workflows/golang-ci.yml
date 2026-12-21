@@ -49,6 +49,12 @@
 # Entries are readable by a pull request only from its own branch and its base, which is why
 # the base branch should run this workflow.
 #
+# The build cache also holds test results, so a package whose code, test data and environment are
+# unchanged since the restored entry is not tested again. A test that reads a file (testdata, SQL
+# migrations) is reused only if the file's size and modification time match, so the test job dates
+# each tracked file from its blob hash before testing. Without that, every checkout would rerun
+# those tests.
+#
 # NOTE: Certain inputs are required, as detailed in the "inputs" section below.
 
 name: Golang CI Workflow Template
@@ -290,6 +296,21 @@ jobs:
     steps:
       - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Date each file by its contents
+        # go test reuses a cached result only if every file the test opened has the same size and
+        # modification time, and a checkout dates every file now. The date comes from the blob
+        # hash, so equal contents get equal dates. It stays in 2001 to 2009, because Go never
+        # caches a test that opened a file dated less than 2 s ago, which includes the future.
+        run: |
+          git ls-files -s -z | perl -0ne '
+            chomp;
+            my ($meta, $path) = split /\t/, $_, 2;
+            my ($mode, $blob) = split / /, $meta;
+            next unless $mode =~ /^100/;
+            my $time = 1000000000 + hex(substr($blob, 0, 7));
+            utime($time, $time, $path) or die "$path: $!\n";
+          '
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
