@@ -32,7 +32,8 @@
 # among the required checks: a job skipped by its condition counts as a success for a required
 # check, and the dependents of a failed job are skipped, so a failed detection would otherwise
 # let a pull request through unchecked. When no module changed, the jobs after detect-modules
-# are skipped and report success. Inside a job the changed modules run in series, every module
+# are skipped and report success; for the per-tag checks, tests-and-builds-skipped and
+# linter-skipped report the same names. Inside a job the changed modules run in series, every module
 # runs even when an earlier one failed, and the job fails at the end naming each failed module.
 #
 # Caches. Each Go job restores the build cache (~/.cache/go-build), the linter its analysis
@@ -670,3 +671,30 @@ jobs:
             ~/.cache/go-build
             ~/.cache/golangci-lint
           key: ${{ steps.go-cache.outputs.cache-primary-key }}
+
+  # A job skipped by its condition before its matrix expands reports one check, named by the
+  # unexpanded name expression, so the per-tag checks a ruleset requires would never report.
+  # When no module changed, these jobs report those names instead, without a checkout.
+  tests-and-builds-skipped:
+    name: Run tests and builds${{ matrix.build-tag != '' && format(' ({0})', matrix.build-tag) || '' }}
+    needs: detect-modules
+    if: needs.detect-modules.outputs.any != 'true'
+    runs-on: ${{ inputs.runs-on }}
+    permissions: {}
+    strategy:
+      matrix:
+        build-tag: ${{ fromJson(inputs.build-tags) }}
+    steps:
+      - run: echo "No module changed, so nothing to test or build."
+
+  linter-skipped:
+    name: Run golangci-lint${{ matrix.build-tag != '' && format(' ({0})', matrix.build-tag) || '' }}
+    needs: detect-modules
+    if: needs.detect-modules.outputs.any != 'true'
+    runs-on: ${{ inputs.runs-on }}
+    permissions: {}
+    strategy:
+      matrix:
+        build-tag: ${{ fromJson(inputs.build-tags) }}
+    steps:
+      - run: echo "No module changed, so nothing to lint."
