@@ -35,7 +35,7 @@
 #
 # Caches. Each Go job restores the build cache (~/.cache/go-build), the linter its analysis
 # cache with it, from the nearest saved entry of its own lineage: the same changed modules'
-# go.sum files first, then any entry of the lineage. It cannot serve a stale result: a build
+# go.sum files first, then any entry of the lineage. It cannot serve a stale build output: an
 # output is addressed by the hash of its inputs, so an older entry is either what this commit
 # computes or unused. The module cache (~/go/pkg/mod) is not cached: the module proxy serves a
 # cold download in seconds, and it would be about half of every entry, which pushes the base
@@ -48,6 +48,19 @@
 # the base branch's entries within minutes, so every other pull request would start cold.
 # Entries are readable by a pull request only from its own branch and its base, which is why
 # the base branch should run this workflow.
+#
+# The build cache also holds test results, so a package whose code, test data and environment are
+# unchanged since the restored entry is not tested again. A test that reads a file or lists a folder
+# (testdata, SQL migrations) is reused only if their sizes and modification times match, so the test
+# job dates each tracked file from its blob hash, and each folder from the names in it, before
+# testing. Without that, every checkout would rerun those tests. Inputs Go doesn't check play no part
+# in that decision, so a test that depends on one can keep an old result: a network service, a
+# container image on a moving tag, today's date, or a file outside the package's own module (a nested
+# module's test that reads ../schema/migrations). Setting test-cache to false runs every test. On the
+# base branch it also starts the jobs for every module, so a scheduled run, which has no change to
+# diff, still tests them all. Semgrep, and the linter when golangci-lint-only-new-issues is set,
+# still report only problems introduced by new changes. A scheduled run on the base branch has no new
+# changes, so they won't report anything.
 #
 # NOTE: Certain inputs are required, as detailed in the "inputs" section below.
 
@@ -93,6 +106,11 @@ on:
         type: string
         default: 'semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8'
         description: 'The Semgrep container image, pinned by digest; the rules are read live'
+      test-cache:
+        required: false
+        type: boolean
+        default: true
+        description: 'Reuse cached results of tests whose recorded inputs are unchanged. When false, every test runs (go test -count=1), and a run on the base branch tests every module. Semgrep and golangci-lint-only-new-issues still report only new findings.'
       coverage:
         required: false
         type: boolean
@@ -160,6 +178,7 @@ jobs:
           CONFIG: ${{ inputs.release-please-config-file }}
           WORKING_DIR: ${{ inputs.working-directory }}
           BASE_INPUT: ${{ inputs.base-branch }}
+          TEST_CACHE: ${{ inputs.test-cache }}
           PR_BASE: ${{ github.base_ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           EVENT: ${{ github.event_name }}
@@ -174,9 +193,10 @@ jobs:
           else
             modules=$(jq -cn --arg wd "$WORKING_DIR" '[$wd]')
           fi
-          if [ "$EVENT" = push ] && [ "$REF_NAME" = "$base" ]; then
-            # The push is to the base branch itself: there is nothing to diff against, and the
-            # run is the merge result, so every module is checked and every cache saved.
+          if [ "$REF_NAME" = "$base" ] && { [ "$EVENT" = push ] || [ "$TEST_CACHE" = false ]; }; then
+            # The run is on the base branch itself: there is nothing to diff against. A push is the
+            # merge result, so every module is checked and every cache saved. A run without cached test
+            # results (a scheduled one, say) is there to test everything, so every module is checked.
             changed=$modules
           else
             # A base that does not exist fails this step, and the step is a required check, rather than
@@ -291,6 +311,27 @@ jobs:
       - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Date each file and folder by its contents
+        # go test reuses a cached result only if every file or folder the test opened has the same
+        # size and modification time, and a checkout dates everything now. A file's date comes from
+        # its blob hash and a folder's from the names in it, so equal contents get equal dates.
+        # Dates stay in 2001 to 2010, because Go never caches a test that opened a file dated less
+        # than 2 s ago, which includes the future.
+        if: inputs.test-cache
+        run: |
+          git ls-files -s -z | perl -0ne '
+            use Digest::MD5 qw(md5_hex);
+            use Time::HiRes qw(utime);
+            sub date { my ($path, $hex) = @_; my $time = 1000000000 + hex(substr($hex, 0, 7)) + hex(substr($hex, 7, 7)) / 2**28; utime($time, $time, $path) or die "$path: $!\n" }
+            chomp;
+            my ($meta, $path) = split /\t/, $_, 2;
+            my ($mode, $blob) = split / /, $meta;
+            date($path, $blob) if $mode =~ /^100/;
+            my @parts = split m{/}, $path;
+            for my $i (0 .. $#parts) { $names{$i ? join("/", @parts[0 .. $i - 1]) : "."}{$parts[$i]} = 1 }
+            END { date($_, md5_hex(join "\0", sort keys %{$names{$_}})) for keys %names }
+          '
+
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -335,6 +376,7 @@ jobs:
           # The untagged leg measures coverage when asked; a profile per module under RUNNER_TEMP.
           COVERAGE: ${{ inputs.coverage && matrix.build-tag == '' }}
           COVERAGE_EXCLUDE: ${{ inputs.coverage-exclude }}
+          COUNT: ${{ !inputs.test-cache && '-count=1' || '' }}
         run: |
           failed=""
           for dir in $MODULES; do
@@ -343,7 +385,7 @@ jobs:
             if [ "$COVERAGE" = "true" ]; then
               cover="-covermode=atomic -coverpkg=./... -coverprofile=$RUNNER_TEMP/cover-$(echo "$dir" | tr '/.' '__').out"
             fi
-            (cd "$dir" && go test $TAGS -v -race $cover ./... && go build $TAGS ./...) || failed="$failed $dir"
+            (cd "$dir" && go test $TAGS -v -race $COUNT $cover ./... && go build $TAGS ./...) || failed="$failed $dir"
             echo "::endgroup::"
           done
           if [ "$COVERAGE" = "true" ]; then
