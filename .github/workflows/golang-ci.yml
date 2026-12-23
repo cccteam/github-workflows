@@ -215,7 +215,9 @@ jobs:
           else
             # A base that does not exist fails this step, and the step is a required check, rather than
             # reporting no changes and letting the pull request through unchecked.
-            git diff --name-only "refs/remotes/origin/$base" HEAD > "$RUNNER_TEMP/changed-files"
+            # --no-renames lists a moved file's old path too, so moving a Go file to an ignored path or
+            # another module still checks the module it left.
+            git diff --no-renames --name-only "refs/remotes/origin/$base" HEAD > "$RUNNER_TEMP/changed-files"
             if [ "$EVENT" = pull_request ] && [ -n "$IGNORE_PATHS" ]; then
               while IFS= read -r file; do
                 ignored=false
