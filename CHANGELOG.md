@@ -1,5 +1,13 @@
 # Changelog
 
+## [9.3.0](https://github.com/cccteam/github-workflows/compare/v9.2.0...v9.3.0) (2026-12-23)
+
+
+### Features
+
+* **golang-ci:** cache tests that read files, add test-cache input ([#223](https://github.com/cccteam/github-workflows/issues/223)) ([573b6d3](https://github.com/cccteam/github-workflows/commit/573b6d3e09b39c3ce4f5eb9c030181c85f06b398))
+* **golang-ci:** read the golangci-lint version from a file ([#225](https://github.com/cccteam/github-workflows/issues/225)) ([27f1e58](https://github.com/cccteam/github-workflows/commit/27f1e585c1bbd0c84a81c905f53c1aa8fcd8511f))
+
 ## [9.2.0](https://github.com/cccteam/github-workflows/compare/v9.1.0...v9.2.0) (2026-12-11)
 
 
