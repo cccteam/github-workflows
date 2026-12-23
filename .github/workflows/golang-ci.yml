@@ -570,8 +570,8 @@ jobs:
           cache: false
 
       - name: Read the golangci-lint version
-        # The install action's own version-file input reads `name version` lines only from a file
-        # named .tool-versions; it takes any other file whole as the version.
+        # The install action can only find the golangci-lint line in a file named exactly
+        # `.tool-versions`. This step finds it in a file with any name, such as `tool-versions.txt`.
         id: version
         if: inputs.golangci-lint-version-file != ''
         env:
