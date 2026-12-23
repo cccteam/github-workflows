@@ -126,6 +126,11 @@ on:
         type: string
         default: ''
         description: 'A regular expression over file paths left out of the coverage table (generated mocks, say: /mock)'
+      race-build:
+        required: false
+        type: boolean
+        default: false
+        description: 'Build each module with -race after its tests, so the build reuses the dependencies the tests compiled instead of adding a second set to the build cache. Leave it off if a module has files with a !race build constraint, because this job would no longer build them.'
       upload-sarif:
         required: false
         type: boolean
@@ -382,6 +387,7 @@ jobs:
           COVERAGE: ${{ inputs.coverage && matrix.build-tag == '' }}
           COVERAGE_EXCLUDE: ${{ inputs.coverage-exclude }}
           COUNT: ${{ !inputs.test-cache && '-count=1' || '' }}
+          BUILD_RACE: ${{ inputs.race-build && '-race' || '' }}
         run: |
           failed=""
           for dir in $MODULES; do
@@ -390,7 +396,7 @@ jobs:
             if [ "$COVERAGE" = "true" ]; then
               cover="-covermode=atomic -coverpkg=./... -coverprofile=$RUNNER_TEMP/cover-$(echo "$dir" | tr '/.' '__').out"
             fi
-            (cd "$dir" && go test $TAGS -v -race $COUNT $cover ./... && go build $TAGS ./...) || failed="$failed $dir"
+            (cd "$dir" && go test $TAGS -v -race $COUNT $cover ./... && go build $TAGS $BUILD_RACE ./...) || failed="$failed $dir"
             echo "::endgroup::"
           done
           if [ "$COVERAGE" = "true" ]; then
