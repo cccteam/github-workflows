@@ -58,8 +58,9 @@
 # container image on a moving tag, today's date, or a file outside the package's own module (a nested
 # module's test that reads ../schema/migrations). Setting test-cache to false runs every test. On the
 # base branch it also starts the jobs for every module, so a scheduled run, which has no change to
-# diff, still tests them all. That is not a full scan: Semgrep, and the linter when
-# golangci-lint-only-new-issues is set, still report only new findings, and such a run has none.
+# diff, still tests them all. Semgrep, and the linter when golangci-lint-only-new-issues is set,
+# still report only problems introduced by new changes. A scheduled run on the base branch has no new
+# changes, so they won't report anything.
 #
 # NOTE: Certain inputs are required, as detailed in the "inputs" section below.
 
