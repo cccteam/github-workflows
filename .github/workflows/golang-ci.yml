@@ -157,7 +157,7 @@ on:
         required: false
         type: string
         default: ''
-        description: 'Files that never affect Go code, one pattern per line. A pull request that changes only these files skips the Go jobs. * matches any characters, including /. Start a line with ! for files that should never be ignored.'
+        description: 'Files that never affect Go code, one pattern per line. A pull request that changes only these files skips the Go jobs. * matches any characters, including /.'
 
 permissions: {}
 
@@ -215,10 +215,7 @@ jobs:
               while IFS= read -r file; do
                 ignored=false
                 while read -r pattern; do
-                  case "$pattern" in
-                    '!'*) [[ $file == ${pattern#!} ]] && { ignored=false; break; } ;;
-                    *) [[ $file == $pattern ]] && ignored=true ;;
-                  esac
+                  if [[ $file == $pattern ]]; then ignored=true; fi
                 done <<<"$IGNORE_PATHS"
                 if $ignored; then echo "ignored: $file" >&2; else printf '%s\n' "$file"; fi
               done < "$RUNNER_TEMP/changed-files" > "$RUNNER_TEMP/kept-files"
