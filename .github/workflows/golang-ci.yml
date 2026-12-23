@@ -70,6 +70,11 @@ on:
         required: false
         type: string
         default: 'v1.56'
+      golangci-lint-version-file:
+        required: false
+        type: string
+        default: ''
+        description: 'A file of `name version` lines, such as tool-versions.txt, relative to the repository root, whose golangci-lint line sets the version. Overrides golangci-lint-version. Empty, the default, means golangci-lint-version is used.'
       golangci-lint-timeout:
         required: false
         type: string
@@ -564,10 +569,29 @@ jobs:
           go-version-file: ${{ needs.detect-modules.outputs.first }}/go.mod
           cache: false
 
+      - name: Read the golangci-lint version
+        # The install action's own version-file input reads `name version` lines only from a file
+        # named .tool-versions; it takes any other file whole as the version.
+        id: version
+        if: inputs.golangci-lint-version-file != ''
+        env:
+          FILE: ${{ inputs.golangci-lint-version-file }}
+        run: |
+          if [ ! -f "$FILE" ]; then
+            echo "::error::golangci-lint-version-file '$FILE' isn't a file."
+            exit 1
+          fi
+          version="$(awk '!/^#/ && $1 == "golangci-lint" && NF == 2 { print $2 }' "$FILE")"
+          if [ -z "$version" ]; then
+            echo "::error file=$FILE::golangci-lint-version-file '$FILE' has no \`golangci-lint <version>\` line."
+            exit 1
+          fi
+          echo "version=v${version#v}" >> "$GITHUB_OUTPUT"
+
       - name: Install golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: ${{ inputs.golangci-lint-version }}
+          version: ${{ steps.version.outputs.version || inputs.golangci-lint-version }}
           install-only: true
           skip-cache: true
 
