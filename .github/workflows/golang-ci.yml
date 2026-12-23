@@ -340,6 +340,8 @@ jobs:
         # its blob hash and a folder's from the names in it, so equal contents get equal dates.
         # Dates stay in 2001 to 2010, because Go never caches a test that opened a file dated less
         # than 2 s ago, which includes the future.
+        # Only regular files (mode 100...) are dated: utime follows symlinks, so dating one would change
+        # its target's date, or fail the step when the target is missing.
         if: inputs.test-cache
         run: |
           git ls-files -s -z | perl -0ne '
