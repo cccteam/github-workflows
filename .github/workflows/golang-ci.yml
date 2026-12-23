@@ -53,7 +53,11 @@
 # unchanged since the restored entry is not tested again. A test that reads a file or lists a folder
 # (testdata, SQL migrations) is reused only if their sizes and modification times match, so the test
 # job dates each tracked file from its blob hash, and each folder from the names in it, before
-# testing. Without that, every checkout would rerun those tests.
+# testing. Without that, every checkout would rerun those tests. Inputs Go doesn't record, such as a
+# network service, a container image on a moving tag or today's date, play no part in that decision,
+# so a test that depends on one can keep an old result. Setting test-cache to false runs every test.
+# On the base branch it also checks every module, so a scheduled run, which has no change to diff,
+# still tests them all.
 #
 # NOTE: Certain inputs are required, as detailed in the "inputs" section below.
 
@@ -99,6 +103,11 @@ on:
         type: string
         default: 'semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8'
         description: 'The Semgrep container image, pinned by digest; the rules are read live'
+      test-cache:
+        required: false
+        type: boolean
+        default: true
+        description: 'Reuse cached results of tests whose recorded inputs are unchanged. When false, every test runs (go test -count=1), and a run on the base branch checks every module.'
       coverage:
         required: false
         type: boolean
@@ -166,6 +175,7 @@ jobs:
           CONFIG: ${{ inputs.release-please-config-file }}
           WORKING_DIR: ${{ inputs.working-directory }}
           BASE_INPUT: ${{ inputs.base-branch }}
+          TEST_CACHE: ${{ inputs.test-cache }}
           PR_BASE: ${{ github.base_ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           EVENT: ${{ github.event_name }}
@@ -180,9 +190,10 @@ jobs:
           else
             modules=$(jq -cn --arg wd "$WORKING_DIR" '[$wd]')
           fi
-          if [ "$EVENT" = push ] && [ "$REF_NAME" = "$base" ]; then
-            # The push is to the base branch itself: there is nothing to diff against, and the
-            # run is the merge result, so every module is checked and every cache saved.
+          if [ "$REF_NAME" = "$base" ] && { [ "$EVENT" = push ] || [ "$TEST_CACHE" = false ]; }; then
+            # The run is on the base branch itself: there is nothing to diff against. A push is the
+            # merge result, and a run without cached test results (a scheduled one, say) is there to
+            # test everything, so every module is checked and every cache saved.
             changed=$modules
           else
             # A base that does not exist fails this step, and the step is a required check, rather than
@@ -301,12 +312,13 @@ jobs:
         # go test reuses a cached result only if every file or folder the test opened has the same
         # size and modification time, and a checkout dates everything now. A file's date comes from
         # its blob hash and a folder's from the names in it, so equal contents get equal dates.
-        # Dates stay in 2001 to 2009, because Go never caches a test that opened a file dated less
+        # Dates stay in 2001 to 2010, because Go never caches a test that opened a file dated less
         # than 2 s ago, which includes the future.
         run: |
           git ls-files -s -z | perl -0ne '
             use Digest::MD5 qw(md5_hex);
-            sub date { my ($path, $hex) = @_; my $time = 1000000000 + hex(substr($hex, 0, 7)); utime($time, $time, $path) or die "$path: $!\n" }
+            use Time::HiRes qw(utime);
+            sub date { my ($path, $hex) = @_; my $time = 1000000000 + hex(substr($hex, 0, 7)) + hex(substr($hex, 7, 7)) / 2**28; utime($time, $time, $path) or die "$path: $!\n" }
             chomp;
             my ($meta, $path) = split /\t/, $_, 2;
             my ($mode, $blob) = split / /, $meta;
@@ -360,6 +372,7 @@ jobs:
           # The untagged leg measures coverage when asked; a profile per module under RUNNER_TEMP.
           COVERAGE: ${{ inputs.coverage && matrix.build-tag == '' }}
           COVERAGE_EXCLUDE: ${{ inputs.coverage-exclude }}
+          COUNT: ${{ !inputs.test-cache && '-count=1' || '' }}
         run: |
           failed=""
           for dir in $MODULES; do
@@ -368,7 +381,7 @@ jobs:
             if [ "$COVERAGE" = "true" ]; then
               cover="-covermode=atomic -coverpkg=./... -coverprofile=$RUNNER_TEMP/cover-$(echo "$dir" | tr '/.' '__').out"
             fi
-            (cd "$dir" && go test $TAGS -v -race $cover ./... && go build $TAGS ./...) || failed="$failed $dir"
+            (cd "$dir" && go test $TAGS -v -race $COUNT $cover ./... && go build $TAGS ./...) || failed="$failed $dir"
             echo "::endgroup::"
           done
           if [ "$COVERAGE" = "true" ]; then
